@@ -24,7 +24,7 @@ command-line tools for the KCCC network.
 | Target block time | 5 minutes |
 | P2P port | `21538` |
 | RPC port | `21537` |
-| Current wallet | `v13.3.2` |
+| Current wallet | `v13.3.3` |
 | License | MIT |
 
 ## Get Kindcoin Core
@@ -73,3 +73,16 @@ clear, reproducible software problems.
 
 Kindcoin Core is distributed under the MIT License. See [COPYING](COPYING) for
 the complete license text.
+
+### Wallet display update v13.3.3
+
+- Synchronization uses validated block counts and the configured header interval,
+  with a measured speed, bounded estimates, and explicit waiting states.
+- Optional dark theme in Settings, applied on the next launch.
+- Optional CoinPaprika USD quote and local total-value estimate. Stale or unavailable quotes are clearly marked; no wallet addresses or balances are sent to the provider.
+- No changes to protocol, consensus, staking rewards, balances, or wallet data.
+
+Linux x86_64 desktop packages include the Qt GUI and command-line tools. They
+target Ubuntu22.04-compatible desktop systems (glibc2.35, Qt5); consult the bundled
+README-LINUX.txt for runtime packages and launch instructions. They are not
+universal AppImages or ARM builds. Existing wallet data does not need migration.

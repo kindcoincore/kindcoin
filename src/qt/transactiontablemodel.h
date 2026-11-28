@@ -8,7 +8,11 @@
 #include "bitcoinunits.h"
 
 #include <QAbstractTableModel>
+#include <QByteArray>
+#include <QPointer>
 #include <QStringList>
+
+namespace WalletMarket { class Display; }
 
 class PlatformStyle;
 class TransactionRecord;
@@ -26,6 +30,8 @@ class TransactionTableModel : public QAbstractTableModel
 public:
     explicit TransactionTableModel(const PlatformStyle *platformStyle, CWallet* wallet, WalletModel *parent = 0);
     ~TransactionTableModel();
+
+    void setMarketDisplay(WalletMarket::Display *display);
 
     enum ColumnIndex {
         Status = 0,
@@ -72,6 +78,8 @@ public:
         StatusRole,
         /** Unprocessed icon */
         RawDecorationRole,
+        CurrentCashEstimateRole,
+        CoinAmountWithUnitRole,
     };
 
     int rowCount(const QModelIndex &parent) const;
@@ -84,6 +92,8 @@ public:
 private:
     CWallet* wallet;
     WalletModel *walletModel;
+    QPointer<WalletMarket::Display> marketDisplay;
+    QByteArray marketState;
     QStringList columns;
     TransactionTablePriv *priv;
     bool fProcessingQueuedTransactions;

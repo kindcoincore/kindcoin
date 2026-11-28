@@ -83,6 +83,7 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const CWallet *
                 {
                     // Generated
                     sub.type = TransactionRecord::Generated;
+                    sub.isStake = wtx.IsCoinStake();
                 }
                 if (wtx.IsCoinStake())
                 {

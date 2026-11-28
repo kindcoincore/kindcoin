@@ -8,6 +8,7 @@
 #include "guiutil.h"
 #include "paymentserver.h"
 #include "transactionrecord.h"
+#include <qt/walletmarket.h>
 #include "consensus/consensus.h"
 #include "dstencode.h"
 #include "main.h"
@@ -33,6 +34,10 @@ QString TransactionDesc::FormatTxStatus(const CWalletTx& wtx)
     else
     {
         int nDepth = wtx.GetDepthInMainChain();
+        if ((wtx.IsCoinBase() || wtx.IsCoinStake()) && wtx.GetBlocksToMaturity() > 0) {
+            if (!wtx.IsInMainChain()) return tr("Generated but not accepted");
+            return tr("Immature (%1 confirmations, matures in %2 more blocks)").arg(nDepth).arg(wtx.GetBlocksToMaturity());
+        }
         if (nDepth < 0)
             return tr("conflicted with a transaction with %1 confirmations").arg(-nDepth);
         else if (GetAdjustedTime() - wtx.nTimeReceived > 2 * 60 && wtx.GetRequestCount() == 0)
@@ -40,13 +45,13 @@ QString TransactionDesc::FormatTxStatus(const CWalletTx& wtx)
         else if (nDepth == 0)
             return tr("0/unconfirmed, %1").arg((wtx.InMempool() ? tr("in memory pool") : tr("not in memory pool"))) + (wtx.isAbandoned() ? ", "+tr("abandoned") : "");
         else if (nDepth < 6)
-            return tr("%1/unconfirmed").arg(nDepth);
+            return tr("Confirming (%1 of 6 recommended confirmations)").arg(nDepth);
         else
             return tr("%1 confirmations").arg(nDepth);
     }
 }
 
-QString TransactionDesc::toHTML(CWallet *wallet, CWalletTx &wtx, TransactionRecord *rec, int unit)
+QString TransactionDesc::toHTML(CWallet *wallet, CWalletTx &wtx, TransactionRecord *rec, int unit, const WalletMarket::Display *market)
 {
     QString strHTML;
 
@@ -78,6 +83,10 @@ QString TransactionDesc::toHTML(CWallet *wallet, CWalletTx &wtx, TransactionReco
     if (wtx.IsCoinBase())
     {
         strHTML += "<b>" + tr("Source") + ":</b> " + tr("Generated") + "<br>";
+    }
+    else if (wtx.IsCoinStake())
+    {
+        strHTML += "<b>" + tr("Source") + ":</b> " + tr("Staked") + "<br>";
     }
     else if (wtx.mapValue.count("from") && !wtx.mapValue["from"].empty())
     {
@@ -126,7 +135,16 @@ QString TransactionDesc::toHTML(CWallet *wallet, CWalletTx &wtx, TransactionReco
     //
     // Amount
     //
-    if (wtx.IsCoinBase() && nCredit == 0)
+    if (wtx.IsCoinStake())
+    {
+        // Reuse the reward already shown by this GUI row; never present the
+        // returned principal as income, including while the reward is immature.
+        strHTML += "<b>" + tr("Staking reward") + ":</b> ";
+        strHTML += rec->credit >= 0 && rec->debit == 0
+            ? BitcoinUnits::formatHtmlWithUnit(unit, rec->credit) : tr("Unavailable");
+        strHTML += "<br>";
+    }
+    else if (wtx.IsCoinBase() && nCredit == 0)
     {
         //
         // Coinbase
@@ -229,7 +247,27 @@ QString TransactionDesc::toHTML(CWallet *wallet, CWalletTx &wtx, TransactionReco
         }
     }
 
+    if (!wtx.IsCoinStake())
     strHTML += "<b>" + tr("Net amount") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, nNet, true) + "<br>";
+
+    if (market && market->isEnabled()) {
+        CAmount marketCredit = nCredit;
+        bool complete = true;
+        if (wtx.IsCoinStake() || wtx.IsCoinBase()) {
+            marketCredit = 0;
+            for (const CTxOut& output : wtx.vout) {
+                if (wallet->IsMine(output)) {
+                    if (!WalletMarket::total({marketCredit, output.nValue}, marketCredit)) complete = false;
+                } else if (wtx.IsCoinStake() && !output.IsEmpty()) {
+                    complete = false;
+                }
+            }
+            if (wtx.IsCoinStake()) {
+                for (const CTxIn& input : wtx.vin) if (!wallet->IsMine(input)) complete = false;
+            }
+        }
+        strHTML += market->transactionDetails(marketCredit, nDebit, wtx.IsCoinStake(), complete);
+    }
 
     //
     // Message

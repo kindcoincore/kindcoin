@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #if defined(HAVE_CONFIG_H)
+#include <qt/wallettheme.h>
 #include <config/bitcoin-config.h>
 #endif
 
@@ -641,10 +642,10 @@ void RPCConsole::clear(bool clearHistory)
                 "table { }"
                 "td.time { color: #808080; font-size: %2; padding-top: 3px; } "
                 "td.message { font-family: %1; font-size: %2; white-space:pre-wrap; } "
-                "td.cmd-request { color: #006060; } "
-                "td.cmd-error { color: red; } "
-                "b { color: #006060; } "
-            ).arg(fixedFontInfo.family(), QString("%1pt").arg(consoleFontSize))
+                "td.cmd-request { color: %3; } "
+                "td.cmd-error { color: %4; } "
+                "b { color: %3; } "
+            ).arg(fixedFontInfo.family(), QString("%1pt").arg(consoleFontSize), WalletTheme::dark() ? "#8edbdb" : "#006060", WalletTheme::dark() ? "#ff9b9b" : "red")
         );
 
     message(CMD_REPLY, (tr("Welcome to the %1 RPC console.").arg(tr(PACKAGE_NAME)) + "<br>" +

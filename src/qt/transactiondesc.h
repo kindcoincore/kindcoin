@@ -9,6 +9,7 @@
 #include <QString>
 
 class TransactionRecord;
+namespace WalletMarket { class Display; }
 
 class CWallet;
 class CWalletTx;
@@ -20,7 +21,7 @@ class TransactionDesc: public QObject
     Q_OBJECT
 
 public:
-    static QString toHTML(CWallet *wallet, CWalletTx &wtx, TransactionRecord *rec, int unit);
+    static QString toHTML(CWallet *wallet, CWalletTx &wtx, TransactionRecord *rec, int unit, const WalletMarket::Display *market = nullptr);
 
 private:
     TransactionDesc() {}

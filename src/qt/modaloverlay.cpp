@@ -7,6 +7,8 @@
 
 #include "guiutil.h"
 
+#include <chainparams.h>
+#include <QTimer>
 #include <QResizeEvent>
 #include <QPropertyAnimation>
 #include <cmath>
@@ -26,7 +28,10 @@ userClosed(false)
         raise();
     }
 
-    blockProcessTime.clear();
+    sampleClock.start();
+    QTimer *refreshTimer = new QTimer(this);
+    connect(refreshTimer, &QTimer::timeout, this, &ModalOverlay::refreshProgress);
+    refreshTimer->start(1000);
     setVisible(false);
 }
 
@@ -67,81 +72,70 @@ bool ModalOverlay::event(QEvent* ev) {
 
 void ModalOverlay::setKnownBestHeight(int count, const QDateTime& blockDate)
 {
-    if (count > bestHeaderHeight) {
-        bestHeaderHeight = count;
-        bestHeaderDate = blockDate;
-    }
+    if (count != lastBlockCount) fullySynced = false;
+    bestHeaderHeight = std::max(0, count);
+    bestHeaderDate = blockDate;
+    refreshProgress();
 }
 
-void ModalOverlay::tipUpdate(int count, const QDateTime& blockDate, double nVerificationProgress)
+void ModalOverlay::tipUpdate(int count, const QDateTime& blockDate, double verification)
 {
-    QDateTime currentDate = QDateTime::currentDateTime();
+    fullySynced = false;
+    lastBlockCount = count;
+    lastBlockDate = blockDate;
+    lastVerification = verification;
+    blockRate.observe(sampleClock.elapsed(), count);
+    refreshProgress();
+}
 
-    // keep a vector of samples of verification progress at height
-    blockProcessTime.push_front(qMakePair(currentDate.toMSecsSinceEpoch(), nVerificationProgress));
+void ModalOverlay::setSynced(bool synced)
+{
+    fullySynced = synced;
+    refreshProgress();
+}
 
-    // show progress speed if we have more then one sample
-    if (blockProcessTime.size() >= 2)
-    {
-        double progressStart = blockProcessTime[0].second;
-        double progressDelta = 0;
-        double progressPerHour = 0;
-        qint64 timeDelta = 0;
-        qint64 remainingMSecs = 0;
-        double remainingProgress = 1.0 - nVerificationProgress;
-        bool hasUsableEstimate = false;
-        for (int i = 1; i < blockProcessTime.size(); i++)
-        {
-            QPair<qint64, double> sample = blockProcessTime[i];
-
-            // take first sample after 500 seconds or last available one
-            if (sample.first < (currentDate.toMSecsSinceEpoch() - 500 * 1000) || i == blockProcessTime.size() - 1) {
-                progressDelta = progressStart-sample.second;
-                timeDelta = blockProcessTime[0].first - sample.first;
-                if (progressDelta > 0.0 && timeDelta > 0) {
-                    progressPerHour = progressDelta/(double)timeDelta*1000*3600;
-                    const double estimate = remainingProgress / progressDelta * timeDelta;
-                    if (std::isfinite(progressPerHour) && std::isfinite(estimate) && estimate > 0.0) {
-                        remainingMSecs = (qint64)estimate;
-                        hasUsableEstimate = true;
-                    }
-                }
-                break;
-            }
-        }
-        // show progress increase per hour
-        ui->progressIncreasePerH->setText(hasUsableEstimate ? QString::number(progressPerHour*100, 'f', 2)+"%" : tr("Unknown"));
-
-        // show expected remaining time
-        ui->expectedTimeLeft->setText(hasUsableEstimate ? GUIUtil::formateNiceTimeOffset(remainingMSecs/1000.0) : tr("Unknown"));
-
-        static const int MAX_SAMPLES = 5000;
-        if (blockProcessTime.count() > MAX_SAMPLES)
-            blockProcessTime.remove(MAX_SAMPLES, blockProcessTime.count()-MAX_SAMPLES);
-    }
-
-    // show the last block date
-    ui->newestBlockDate->setText(blockDate.toString());
-
-    // show the percentage done according to nVerificationProgress
-    ui->percentageProgress->setText(QString::number(nVerificationProgress*100, 'f', 2)+"%");
-    ui->progressBar->setValue(nVerificationProgress*100);
-
-    if (!bestHeaderDate.isValid())
-        // not syncing
+void ModalOverlay::refreshProgress()
+{
+    if (fullySynced && lastBlockCount >= 0) {
+        ui->progressBar->setRange(0, 10000);
+        ui->progressBar->setValue(10000);
+        ui->percentageProgress->setText(tr("100% (%1 blocks validated)").arg(lastBlockCount));
+        ui->numberOfBlocksLeft->setText("0");
+        ui->progressIncreasePerH->setText(tr("Up to date"));
+        ui->expectedTimeLeft->setText(tr("Up to date"));
+        ui->newestBlockDate->setText(lastBlockDate.toString());
         return;
-
-    // estimate the number of headers left based on nPowTargetSpacing
-    // and check if the gui is not aware of the the best header (happens rarely)
-    int estimateNumHeadersLeft = bestHeaderDate.secsTo(currentDate) / 600;
-    bool hasBestHeader = bestHeaderHeight >= count;
-
-    // show remaining number of blocks
-    if (estimateNumHeadersLeft < 24 && hasBestHeader) {
-        ui->numberOfBlocksLeft->setText(QString::number(bestHeaderHeight - count));
+    }
+    const qint64 now = sampleClock.elapsed();
+    const qint64 spacing = std::max<int64_t>(1, Params().GetConsensus().nTargetSpacing);
+    const bool targetKnown = bestHeaderDate.isValid() && bestHeaderHeight > 0 &&
+        bestHeaderHeight >= lastBlockCount &&
+        bestHeaderDate.secsTo(QDateTime::currentDateTime()) >= -7200 &&
+        bestHeaderDate.secsTo(QDateTime::currentDateTime()) < 24 * spacing;
+    ui->newestBlockDate->setText(lastBlockDate.isValid() ? lastBlockDate.toString() : tr("Waiting for blocks"));
+    ui->numberOfBlocksLeft->setText(targetKnown && lastBlockCount >= 0
+        ? QString::number(bestHeaderHeight - lastBlockCount)
+        : tr("Downloading headers (%1 received)").arg(bestHeaderHeight));
+    if (lastBlockCount >= 0 && targetKnown) {
+        const double fraction = WalletSync::fraction(lastBlockCount, bestHeaderHeight, lastVerification);
+        ui->progressBar->setRange(0, 10000);
+        ui->progressBar->setValue(static_cast<int>(fraction * 10000));
+        ui->percentageProgress->setText(tr("%1% (%2 / %3 blocks)").arg(QString::number(fraction * 100, 'f', 1)).arg(lastBlockCount).arg(bestHeaderHeight));
     } else {
-        ui->numberOfBlocksLeft->setText(tr("Unknown. Syncing Headers (%1)...").arg(bestHeaderHeight));
-        ui->expectedTimeLeft->setText(tr("Unknown..."));
+        ui->progressBar->setRange(0, 0);
+        ui->percentageProgress->setText(tr("%1 blocks validated; waiting for header target").arg(std::max(0, lastBlockCount)));
+    }
+    const double rate = blockRate.blocksPerSecond(now);
+    ui->progressIncreasePerH->setText(rate > 0 ? tr("%1 blocks/hour").arg(QString::number(rate * 3600, 'f', 0)) : tr("Measuring block speed..."));
+    const int64_t remaining = targetKnown ? blockRate.secondsLeft(now, lastBlockCount, bestHeaderHeight) : -1;
+    if (blockRate.stalled(now)) {
+        ui->expectedTimeLeft->setText(tr("Waiting for blocks"));
+    } else if (!targetKnown) {
+        ui->expectedTimeLeft->setText(tr("Waiting for header target"));
+    } else if (lastBlockCount >= bestHeaderHeight) {
+        ui->expectedTimeLeft->setText(tr("Checking chain status..."));
+    } else {
+        ui->expectedTimeLeft->setText(remaining >= 0 ? tr("About %1").arg(GUIUtil::formateNiceTimeOffset(remaining)) : tr("Measuring block speed..."));
     }
 }
 

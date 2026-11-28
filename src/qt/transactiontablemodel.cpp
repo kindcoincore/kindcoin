@@ -10,6 +10,8 @@
 #include "optionsmodel.h"
 #include "platformstyle.h"
 #include "transactiondesc.h"
+#include <qt/walletmarket.h>
+#include <QTimer>
 #include "transactionrecord.h"
 #include "walletmodel.h"
 
@@ -221,7 +223,7 @@ public:
             std::map<uint256, CWalletTx>::iterator mi = wallet->mapWallet.find(rec->hash);
             if(mi != wallet->mapWallet.end())
             {
-                return TransactionDesc::toHTML(wallet, mi->second, rec, unit);
+                return TransactionDesc::toHTML(wallet, mi->second, rec, unit, parent->marketDisplay.data());
             }
         }
         return QString();
@@ -254,7 +256,23 @@ TransactionTableModel::TransactionTableModel(const PlatformStyle *platformStyle,
     connect(walletModel->getOptionsModel(), SIGNAL(displayUnitChanged(int)), this, SLOT(updateDisplayUnit()));
     connect(this, SIGNAL(message(QString,QString,unsigned int)), walletModel, SIGNAL(message(QString,QString,unsigned int)));
 
+    QTimer *priceRefresh = new QTimer(this);
+    connect(priceRefresh, &QTimer::timeout, this, [this] {
+        const QByteArray state = marketDisplay ? marketDisplay->inlineState() : QByteArray();
+        if (state == marketState) return;
+        marketState = state;
+        const int rows = rowCount(QModelIndex());
+        if (rows > 0) Q_EMIT dataChanged(index(0,Status),index(rows-1,Amount));
+    });
+    priceRefresh->start(1000);
+
     subscribeToCoreSignals();
+}
+
+void TransactionTableModel::setMarketDisplay(WalletMarket::Display *display)
+{
+    marketDisplay = display;
+    marketState.clear();
 }
 
 TransactionTableModel::~TransactionTableModel()
@@ -385,7 +403,7 @@ QString TransactionTableModel::formatTxType(const TransactionRecord *wtx) const
     case TransactionRecord::SendToSelf:
         return tr("Payment to yourself");
     case TransactionRecord::Generated:
-        return tr("Mined");
+        return wtx->isStake ? tr("Staked") : tr("Mined");
     case TransactionRecord::Other:
         return tr("Other");
     default:
@@ -582,7 +600,12 @@ QVariant TransactionTableModel::data(const QModelIndex &index, int role) const
         }
         break;
     case Qt::ToolTipRole:
-        return formatTooltip(rec);
+    {
+        QString tooltip = formatTooltip(rec);
+        const QString estimate = marketDisplay ? marketDisplay->inlineEstimate(rec->credit,rec->debit,rec->isStake) : QString();
+        if (!estimate.isEmpty()) tooltip += "\n" + index.data(CoinAmountWithUnitRole).toString() + " " + estimate + "\n" + marketDisplay->inlineTooltip(rec->isStake);
+        return tooltip;
+    }
     case Qt::TextAlignmentRole:
         return column_alignments[index.column()];
     case Qt::ForegroundRole:
@@ -619,6 +642,14 @@ QVariant TransactionTableModel::data(const QModelIndex &index, int role) const
         return QString::fromStdString(rec->address);
     case LabelRole:
         return walletModel->getAddressTableModel()->labelForAddress(QString::fromStdString(rec->address));
+    case CurrentCashEstimateRole:
+        return marketDisplay ? marketDisplay->inlineEstimate(rec->credit,rec->debit,rec->isStake) : QString();
+    case CoinAmountWithUnitRole:
+    {
+        QString amount = BitcoinUnits::formatWithUnit(walletModel->getOptionsModel()->getDisplayUnit(),rec->credit+rec->debit,false,BitcoinUnits::separatorAlways);
+        if (!rec->status.countsForBalance) amount = "[" + amount + "]";
+        return amount;
+    }
     case AmountRole:
         return qint64(rec->credit + rec->debit);
     case TxIDRole:

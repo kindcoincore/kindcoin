@@ -3,6 +3,9 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #if defined(HAVE_CONFIG_H)
+#include <qt/wallettheme.h>
+#include <qt/walletmarket.h>
+#include <qt/walletsyncprogress.h>
 #include <config/bitcoin-config.h>
 #endif
 
@@ -449,6 +452,14 @@ void BitcoinGUI::createMenuBar()
         settings->addSeparator();
     }
     settings->addAction(optionsAction);
+    WalletMarket::addSettings(settings, false);
+    QAction *darkTheme = settings->addAction(tr("Dark theme (restart required)"));
+    darkTheme->setVisible(WalletTheme::available());
+    darkTheme->setCheckable(true);
+    darkTheme->setChecked(QSettings().value("walletDarkTheme", false).toBool());
+    connect(darkTheme, &QAction::toggled, this, [](bool enabled) {
+        QSettings().setValue("walletDarkTheme", enabled);
+    });
 
     QMenu *window = appMenuBar->addMenu(tr("&Window"));
     QAction *minimizeAction = window->addAction(tr("Minimize"));
@@ -488,31 +499,7 @@ void BitcoinGUI::createToolBars()
         toolbar->setObjectName("kindcoinTabsToolbar");
         toolbar->setMovable(false);
         toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        toolbar->setStyleSheet(
-            "QToolBar#kindcoinTabsToolbar {"
-            "    border-top: 1px solid #eadce2;"
-            "    border-bottom: 1px solid #d6cbd0;"
-            "    padding: 1px 0;"
-            "    spacing: 0;"
-            "}"
-            "QToolBar#kindcoinTabsToolbar QToolButton {"
-            "    border: 1px solid transparent;"
-            "    border-radius: 2px;"
-            "    margin: 1px;"
-            "}"
-            "QToolBar#kindcoinTabsToolbar QToolButton:hover {"
-            "    background-color: #f8d7e5;"
-            "    border-color: #f0a5c1;"
-            "}"
-            "QToolBar#kindcoinTabsToolbar QToolButton:checked {"
-            "    background-color: #f4bfd4;"
-            "    border-color: #ec3b7a;"
-            "}"
-            "QToolBar#kindcoinTabsToolbar QToolButton:pressed {"
-            "    background-color: #ef9ebe;"
-            "    border-color: #d62c68;"
-            "}"
-        );
+        toolbar->setStyleSheet(WalletTheme::navigationStyle("kindcoinTabsToolbar", "#ec3b7a"));
         toolbar->addAction(overviewAction);
         toolbar->addAction(sendCoinsAction);
         toolbar->addAction(receiveCoinsAction);
@@ -809,22 +796,22 @@ void BitcoinGUI::setNumConnections(int count)
     }
     labelConnectionsIcon->setPixmap(platformStyle->SingleColorIcon(icon).pixmap(STATUSBAR_ICONSIZE,STATUSBAR_ICONSIZE));
     labelConnectionsIcon->setToolTip(tr("%n active connection(s) to Kindcoin network", "", count));
+    if (clientModel) setNumBlocks(clientModel->getNumBlocks(), clientModel->getLastBlockDate(), clientModel->getVerificationProgress(NULL), false);
 }
 
 void BitcoinGUI::updateHeadersSyncProgressLabel()
 {
-    int64_t headersTipTime = clientModel->getHeaderTipTime();
-    int headersTipHeight = clientModel->getHeaderTipHeight();
-    int estHeadersLeft = (GetTime() - headersTipTime)/600;
-    if (estHeadersLeft > REQ_HEADER_HEIGHT_DELTA_SYNC) {
-        const int estimatedHeaderTotal = headersTipHeight + estHeadersLeft;
-        if (headersTipHeight > 0 && estimatedHeaderTotal > 0) {
-            double headerProgress = 100.0 / estimatedHeaderTotal * headersTipHeight;
-            headerProgress = std::max(0.0, std::min(99.9, headerProgress));
-            progressBarLabel->setText(tr("Syncing Headers (%1%)...").arg(QString::number(headerProgress, 'f', 1)));
-        } else {
-            progressBarLabel->setText(tr("Syncing Headers..."));
-        }
+    const int height = std::max(0, clientModel->getHeaderTipHeight());
+    const int64_t spacing = std::max<int64_t>(1, Params().GetConsensus().nTargetSpacing);
+    const int64_t left = std::max<int64_t>(0, GetTime() - clientModel->getHeaderTipTime()) / spacing;
+    if (left > 24) {
+        const double fraction = WalletSync::fraction(0, 0, height / (double(height) + left));
+        progressBarLabel->setText(tr("Downloading headers (%1% estimated)").arg(QString::number(fraction * 100, 'f', 1)));
+        progressBarLabel->show();
+        progressBar->setRange(0, 10000);
+        progressBar->setValue(static_cast<int>(fraction * 10000));
+        progressBar->setFormat(tr("%1 headers").arg(height));
+        progressBar->show();
     }
 }
 
@@ -839,6 +826,9 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
     }
     if (!clientModel)
         return;
+
+    // Seed the overlay from headers loaded before GUI signal subscriptions.
+    if (modalOverlay && !header) modalOverlay->setKnownBestHeight(clientModel->getHeaderTipHeight(), QDateTime::fromTime_t(clientModel->getHeaderTipTime()));
 
     // Prevent orphan statusbar messages (e.g. hover Quit in main menu, wait until chain-sync starts -> garbelled text)
     statusBar()->clearMessage();
@@ -880,7 +870,9 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
     tooltip = tr("Processed %n block(s) of transaction history.", "", count);
 
     // Set icon state: spinning if catching up, tick otherwise
-    if(secs < 90*60)
+    const bool upToDate = blockDate.isValid() && count > 0 && secs >= -7200 && secs < 90*60 && !clientModel->inInitialBlockDownload() && count >= clientModel->getHeaderTipHeight() && clientModel->getNumConnections() > 0;
+    if (modalOverlay) modalOverlay->setSynced(upToDate);
+    if (upToDate)
     {
         tooltip = tr("Up to date") + QString(".<br>") + tooltip;
         labelBlocksIcon->setPixmap(platformStyle->SingleColorIcon(":/icons/synced").pixmap(STATUSBAR_ICONSIZE, STATUSBAR_ICONSIZE));
@@ -901,9 +893,15 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
         QString timeBehindText = GUIUtil::formateNiceTimeOffset(secs);
 
         progressBarLabel->setVisible(true);
-        progressBar->setFormat(tr("%1 behind").arg(timeBehindText));
-        progressBar->setMaximum(1000000000);
-        progressBar->setValue(nVerificationProgress * 1000000000.0 + 0.5);
+        const int knownHeight = clientModel->getHeaderTipHeight();
+        const bool targetKnown = knownHeight >= count && knownHeight > 0 &&
+            GetTime() - clientModel->getHeaderTipTime() >= -7200 &&
+            GetTime() - clientModel->getHeaderTipTime() < 24 * Params().GetConsensus().nTargetSpacing;
+        const double fraction = WalletSync::fraction(count, targetKnown ? knownHeight : 0, nVerificationProgress);
+        progressBar->setRange(0, 10000);
+        progressBar->setValue(static_cast<int>(fraction * 10000));
+        progressBar->setFormat(targetKnown ? tr("%1% (%2 / %3 blocks)").arg(QString::number(fraction * 100, 'f', 1)).arg(count).arg(knownHeight)
+            : tr("%1% verification estimate").arg(QString::number(fraction * 100, 'f', 1)));
         progressBar->setVisible(true);
 
         tooltip = tr("Catching up...") + QString("<br>") + tooltip;
@@ -1041,6 +1039,7 @@ void BitcoinGUI::closeEvent(QCloseEvent *event)
 
 void BitcoinGUI::showEvent(QShowEvent *event)
 {
+    WalletTheme::applyTitleBar(this);
     // enable the debug window when the main window shows up
     openRPCConsoleAction->setEnabled(true);
     aboutAction->setEnabled(true);

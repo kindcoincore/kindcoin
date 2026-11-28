@@ -16,6 +16,9 @@ define $(package)_set_vars
   $(package)_config_opts_netbsd=--with-pic
   $(package)_config_opts_openbsd=--with-pic
   $(package)_config_opts_android=--with-pic
+  # Mingw i686 has four-byte time_t. libevent2.1.12 passes its address to
+  # explicit eight-byte CRT conversions; use the matching native gmtime API.
+  $(package)_config_opts_i686_mingw32=ac_cv_func__gmtime64_s=no ac_cv_func__gmtime64=no
   $(package)_cppflags_mingw32=-D_WIN32_WINNT=0x0601
 endef
 

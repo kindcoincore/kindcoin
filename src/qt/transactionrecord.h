@@ -122,6 +122,7 @@ public:
     uint256 hash;
     qint64 time;
     Type type;
+    bool isStake{false};
     std::string address;
     CAmount debit;
     CAmount credit;
