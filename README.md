@@ -24,7 +24,7 @@ command-line tools for the KCCC network.
 | Target block time | 5 minutes |
 | P2P port | `21538` |
 | RPC port | `21537` |
-| Current wallet | `v13.3.3` |
+| Current wallet | `v13.3.4` |
 | License | MIT |
 
 ## Get Kindcoin Core
