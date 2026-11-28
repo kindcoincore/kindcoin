@@ -74,15 +74,26 @@ clear, reproducible software problems.
 Kindcoin Core is distributed under the MIT License. See [COPYING](COPYING) for
 the complete license text.
 
-### Wallet display update v13.3.3
+## Wallet display and pricing
 
-- Synchronization uses validated block counts and the configured header interval,
-  with a measured speed, bounded estimates, and explicit waiting states.
+- Synchronization uses validated block counts, measured speed, bounded estimates,
+  and explicit waiting states.
 - Optional dark theme in Settings, applied on the next launch.
-- Optional CoinPaprika USD quote and local total-value estimate. Stale or unavailable quotes are clearly marked; no wallet addresses or balances are sent to the provider.
+- Optional CoinPaprika pricing provides the coin price, a local wallet-value
+  estimate, and current-price estimates alongside transactions.
+- Supported display currencies are USD, GBP, EUR, CAD, AUD, JPY, INR, and BRL.
+  Estimates use the current price, not the transaction-time price; staking
+  estimates cover rewards only, excluding returned principal.
+- Still-fresh cached quotes are marked cached. Pricing is hidden when a fresh
+  quote is unavailable. Provider rate limits and `Retry-After` delays are respected.
+- No wallet addresses or balances are sent to price providers. Market estimates
+  can be disabled in Settings; display-currency changes take effect after restart.
 - No changes to protocol, consensus, staking rewards, balances, or wallet data.
 
 Linux x86_64 desktop packages include the Qt GUI and command-line tools. They
 target Ubuntu22.04-compatible desktop systems (glibc2.35, Qt5); consult the bundled
 README-LINUX.txt for runtime packages and launch instructions. They are not
 universal AppImages or ARM builds. Existing wallet data does not need migration.
+
+See the [latest release notes](https://github.com/kindcoincore/kindcoin/releases/latest)
+for maintenance changes and upgrade instructions.
